@@ -1,7 +1,7 @@
-# trfrs criteria tables: PM=90/95/99 generation report
+# trfrs criteria tables: PM=90/95/99/100 generation report
 
 - Monte Carlo trials per (k, p): 60000
-- nominal pI per PM: {75: 0.2, 80: 0.1, 90: 0.05, 95: 0.05, 99: 0.02}
+- nominal pI per PM: {75: 0.2, 80: 0.1, 90: 0.05, 95: 0.05, 99: 0.02, 100: 0.01}
 
 ## Band layout and k+1 rule
 ### PM=90
@@ -19,6 +19,10 @@
   k=7: band start d=30, sum criterion at start = 27 (rule requires >= 8) -> OK
   k=9: band start d=44, sum criterion at start = 39 (rule requires >= 10) -> OK
   k=10: band start d=160, sum criterion at start = 151 (rule requires >= 11) -> OK
+### PM=100
+  k=4: band start d=1, sum criterion at start = 21 (rule requires >= 5) -> OK
+  k=8: band start d=30, sum criterion at start = 31 (rule requires >= 9) -> OK
+  k=10: band start d=44, sum criterion at start = 45 (rule requires >= 11) -> OK
 
 ## Calibration against shipped PM=75/80 tables
 
@@ -146,4 +150,23 @@
     d=160: k=10 n=161 q95=16 slack=4 W_wait=20 y=-1 W_app=162 W=20 sum=151
     d=1080: k=10 n=1081 q95=16 slack=10 W_wait=26 y=778 W_app=303 W=26 sum=1051
     d=2000: k=10 n=2001 q95=16 slack=14 W_wait=30 y=1687 W_app=314 W=30 sum=1953
+
+## Generated PM=100
+- bands: [(4, 1), (8, 30), (10, 44)], nominal pI = 0.01
+- closed form at p=1 (no Monte Carlo): SUMDATA[d] = max(d, 20) + 1; WAITDATA[d] = 2 (W_wait = k + indel slack >= 4, W_apparent = 2)
+### SUM cross-check vs exact DP quantile: SUMDATA100 (generated, normal approx)
+
+- band k=4 (d 1..29): deviation set [0], worst |dev|=0, exact<k+1 at 0 distances (floor applies)
+- band k=8 (d 30..43): deviation set [0], worst |dev|=0, exact<k+1 at 0 distances (floor applies)
+- band k=10 (d 44..2000): deviation set [0], worst |dev|=0, exact<k+1 at 0 distances (floor applies)
+- per-band anchors (d: k, n, q95, slack, W_wait, y, W_apparent, W, sum):
+    d=1: k=4 n=21 q95=4 slack=0 W_wait=4 y=19 W_app=2 W=2 sum=21
+    d=15: k=4 n=21 q95=4 slack=0 W_wait=4 y=19 W_app=2 W=2 sum=21
+    d=29: k=4 n=30 q95=4 slack=1 W_wait=5 y=28 W_app=2 W=2 sum=30
+    d=30: k=8 n=31 q95=8 slack=1 W_wait=9 y=29 W_app=2 W=2 sum=31
+    d=36: k=8 n=37 q95=8 slack=1 W_wait=9 y=35 W_app=2 W=2 sum=37
+    d=43: k=8 n=44 q95=8 slack=1 W_wait=9 y=42 W_app=2 W=2 sum=44
+    d=44: k=10 n=45 q95=10 slack=1 W_wait=11 y=43 W_app=2 W=2 sum=45
+    d=1022: k=10 n=1023 q95=10 slack=7 W_wait=17 y=1021 W_app=2 W=2 sum=1023
+    d=2000: k=10 n=2001 q95=10 slack=10 W_wait=20 y=1999 W_app=2 W=2 sum=2001
 

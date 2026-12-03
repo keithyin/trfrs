@@ -120,7 +120,7 @@ struct Args {
     )]
     indel: u32,
 
-    /// Match probability in percent (only 75, 80, 90, 95 and 99 have
+    /// Match probability in percent (only 75, 80, 90, 95, 99 and 100 have
     /// statistical tables)
     #[arg(
         long,
@@ -308,9 +308,9 @@ pub fn parse() -> Result<Cli, i32> {
     }
 
     /* Only these match probabilities have statistical tables. */
-    if !matches!(args.pm, 75 | 80 | 90 | 95 | 99) {
+    if !matches!(args.pm, 75 | 80 | 90 | 95 | 99 | 100) {
         eprintln!(
-            "error: invalid value '{pm}' for '--pm <N>': only 75, 80, 90, 95 and 99 \
+            "error: invalid value '{pm}' for '--pm <N>': only 75, 80, 90, 95, 99 and 100 \
 are supported (no statistical tables exist for other values)\n\n\
 For more information, try '--help'.",
             pm = args.pm

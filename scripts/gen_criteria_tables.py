@@ -4,9 +4,9 @@
 
 The reference C implementation (and this Rust port) hard-codes waitdata /
 sumdata tables for PM=75 and PM=80 only.  This script derives tables for
-additional match probabilities (PM=90, PM=95) from the statistical model of
+additional match probabilities (PM=90/95/99) from the statistical model of
 the Tandem Repeats Finder paper (Benson, NAR 1999), calibrated against the
-existing 75/80 tables.
+existing 75/80 tables, plus the degenerate PM=100 in closed form.
 
 Model (paper section "Statistical criteria")
 --------------------------------------------
@@ -52,8 +52,8 @@ The shipped tables are PM-only although their waiting side embeds an indel
 allowance; the pairing follows the paper's two recommended parameter sets
 (pM=0.75, pI=0.20) and (pM=0.80, pI=0.10).  Continuing the "better conserved
 copies see fewer indels" ladder this script uses pI_nom = 0.05 for PM=90
-and PM=95 and pI_nom = 0.02 for PM=99.  --pi at runtime stays independent,
-exactly as for 75/80.
+and PM=95, pI_nom = 0.02 for PM=99 and pI_nom = 0.01 for PM=100.  --pi at
+runtime stays independent, exactly as for 75/80.
 
 Band layout (tuple sizes per distance range)
 --------------------------------------------
@@ -71,12 +71,32 @@ uses); tuple sizes otherwise follow the PM ladder:
     PM=90: k = 4 (1..29), 5 (30..43), 7 (44..159), 9 (160..2000)
     PM=95: k = 4 (1..29), 6 (30..43), 8 (44..159), 10 (160..2000)
     PM=99: k = 4 (1..29), 7 (30..43), 9 (44..159), 10 (160..2000)
+    PM=100: k = 4 (1..29), 8 (30..43), 10 (44..2000)
 
 (The k+1 rule alone would allow larger first bands, but k=4 is kept as the
 first band by design for short-period sensitivity.)
 
 The script verifies every band start against the k+1 rule and warns loudly
 on violations.
+
+The degenerate PM=100 (pM = 1.0)
+--------------------------------
+With q = 0 the model collapses to deterministic events, so no Monte Carlo
+is needed and the tables follow in closed form:
+
+* every comparison is a head, so R = n and
+  SUMDATA100[d] = max(d, 20) + 1 (floored at k + 1, which is no-op for
+  k <= 20 since n >= 21);
+* the waiting time T_{k,1} = k exactly (P(T <= k) = 1), so
+  W_wait(d) = k + floor(2.3*sqrt(pI_nom*d)) >= 4;
+* the single run of >= k heads spans the whole window, so S = n - 1,
+  y = n - 2 and W_apparent(d) = n - y = 2.
+
+W = min(W_wait, W_apparent) = 2 for every d.  Semantically PM=100 only
+raises the seeding bar to "an essentially perfect match stretch of length
+max(d, 20) + 1"; the reported repeats still go through the wraparound DP
+alignment and --minscore, so this is NOT an exact-output filter (use --ssr
+for clean exact tracts).
 
 Usage
 -----
@@ -86,7 +106,8 @@ Usage
 
 Requires numpy (used only for the apparent-size simulation).  Outputs are
 written to scripts/gen_output/: a Markdown calibration report, a Rust source
-fragment with the four new static tables and a band-wiring snippet.
+fragment with the eight new static tables (WAIT/SUM per PM=90/95/99/100) and
+a band-wiring snippet.
 """
 
 import argparse
@@ -119,8 +140,9 @@ BANDS = {
     90: [(4, 1), (5, 30), (7, 44), (9, 160)],
     95: [(4, 1), (6, 30), (8, 44), (10, 160)],
     99: [(4, 1), (7, 30), (9, 44), (10, 160)],
+    100: [(4, 1), (8, 30), (10, 44)],
 }
-NOMINAL_PI = {75: 0.20, 80: 0.10, 90: 0.05, 95: 0.05, 99: 0.02}
+NOMINAL_PI = {75: 0.20, 80: 0.10, 90: 0.05, 95: 0.05, 99: 0.02, 100: 0.01}
 
 # Normal-approximation z for the one-sided 95% sum-of-heads quantile, as
 # stated in the paper ("we use the normal distribution to determine the
@@ -246,7 +268,19 @@ def sum_crosscheck(bands, p, table, label):
 
 
 def sumdata_for_bands(bands, p):
-    """SUMDATA[d] for d = 1..MAX_D using the band layout; floored at k+1."""
+    """SUMDATA[d] for d = 1..MAX_D using the band layout; floored at k+1.
+
+    At p = 1 the model is deterministic (R = n), so the closed form
+    SUMDATA[d] = max(d, 20) + 1 replaces the DP + normal approximation
+    (whose sigma collapses to 0 and would yield the same value anyway).
+    """
+    if p >= 1.0:
+        table = [0] * (MAX_D + 1)
+        for bi in range(len(bands)):
+            k, d0, d1 = band_of(bands, bi)
+            for d in range(d0, d1 + 1):
+                table[d] = max(max(d, 20) + 1, k + 1)
+        return table
     table = [0] * (MAX_D + 1)
     for bi in range(len(bands)):
         k, d0, d1 = band_of(bands, bi)
@@ -398,9 +432,28 @@ class ApparentSizeSim:
 
 
 def waitdata_for_bands(bands, p, pi_nom, sumtab, seed_base, trials=TRIALS):
-    """WAITDATA[d] = min(W_wait, W_apparent), clamped to [1, n]."""
+    """WAITDATA[d] = min(W_wait, W_apparent), clamped to [1, n].
+
+    At p = 1 the closed form applies (no Monte Carlo): T_{k,1} = k exactly,
+    so W_wait(d) = k + floor(2.3*sqrt(pI_nom*d)) >= 4, while the single
+    all-heads run spans the window giving S = n - 1, y = n - 2 and
+    W_apparent(d) = 2; the min is therefore 2 for every d (k >= 4).
+    """
     table = [0] * (MAX_D + 1)
     detail = {}
+    if p >= 1.0:
+        for bi in range(len(bands)):
+            k, d0, d1 = band_of(bands, bi)
+            for d in range(d0, d1 + 1):
+                n = max(d, 20) + 1
+                slack = int(math.floor(2.3 * math.sqrt(pi_nom * d)))
+                ww = k + slack
+                wa = 2
+                w = max(1, min(ww, wa, n))
+                table[d] = w
+                if d in (d0, (d0 + d1) // 2, d1):
+                    detail[d] = (k, n, k, slack, ww, n - 2, wa, w, sumtab[d], None)
+        return table, detail
     for bi in range(len(bands)):
         k, d0, d1 = band_of(bands, bi)
         seed = (seed_base * 7919 + k * 104729 + int(p * 100)) % (2 ** 31)
@@ -530,7 +583,7 @@ def band_wiring_snippet(pm, bands):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="generate PM=90/95 criteria tables")
+    ap = argparse.ArgumentParser(description="generate PM=90/95/99/100 criteria tables")
     ap.add_argument("--fast", action="store_true",
                     help="fewer Monte Carlo trials (quick pass)")
     ap.add_argument("--trials", type=int, default=TRIALS,
@@ -541,13 +594,13 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     existing = parse_existing_tables()
 
-    report = ["# trfrs criteria tables: PM=90/95/99 generation report", ""]
+    report = ["# trfrs criteria tables: PM=90/95/99/100 generation report", ""]
     report.append(f"- Monte Carlo trials per (k, p): {trials}")
     report.append(f"- nominal pI per PM: {NOMINAL_PI}")
     report.append("")
 
     report.append("## Band layout and k+1 rule")
-    for pm in (90, 95, 99):
+    for pm in (90, 95, 99, 100):
         ok, lines = verify_bands(BANDS[pm], pm / 100.0)
         report.append(f"### PM={pm}")
         report.extend(lines)
@@ -559,7 +612,7 @@ def main():
 
     rust_parts = []
     wiring_parts = []
-    for pm in (90, 95, 99):
+    for pm in (90, 95, 99, 100):
         p = pm / 100.0
         bands = BANDS[pm]
         pi_nom = NOMINAL_PI[pm]
@@ -568,6 +621,10 @@ def main():
                                              seed_base=pm, trials=trials)
         report.append(f"## Generated PM={pm}")
         report.append(f"- bands: {bands}, nominal pI = {pi_nom}")
+        if pm == 100:
+            report.append("- closed form at p=1 (no Monte Carlo): "
+                          "SUMDATA[d] = max(d, 20) + 1; WAITDATA[d] = 2 "
+                          "(W_wait = k + indel slack >= 4, W_apparent = 2)")
         report.append(sum_crosscheck(bands, p, sumtab,
                                      f"SUMDATA{pm} (generated, normal approx)"))
         report.append("- per-band anchors (d: k, n, q95, slack, W_wait, y, "
@@ -592,13 +649,13 @@ def main():
 
     with open(os.path.join(OUT_DIR, "report.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(report) + "\n")
-    with open(os.path.join(OUT_DIR, "pm90_95_99_tables.rs"), "w",
+    with open(os.path.join(OUT_DIR, "pm90_100_tables.rs"), "w",
               encoding="utf-8") as f:
         f.write("\n".join(rust_parts))
     with open(os.path.join(OUT_DIR, "band_wiring.rs"), "w",
               encoding="utf-8") as f:
         f.write("\n\n".join(wiring_parts) + "\n")
-    print(f"written: {OUT_DIR}/report.md, pm90_95_99_tables.rs, band_wiring.rs")
+    print(f"written: {OUT_DIR}/report.md, pm90_100_tables.rs, band_wiring.rs")
 
 
 if __name__ == "__main__":
