@@ -120,7 +120,8 @@ struct Args {
     )]
     indel: u32,
 
-    /// Match probability in percent (only 75 and 80 have statistical tables)
+    /// Match probability in percent (only 75, 80, 90, 95 and 99 have
+    /// statistical tables)
     #[arg(
         long,
         value_name = "N",
@@ -306,11 +307,12 @@ pub fn parse() -> Result<Cli, i32> {
         return Err(2);
     }
 
-    /* Only these two match probabilities have statistical tables. */
-    if args.pm != 75 && args.pm != 80 {
+    /* Only these match probabilities have statistical tables. */
+    if !matches!(args.pm, 75 | 80 | 90 | 95 | 99) {
         eprintln!(
-            "error: invalid value '{pm}' for '--pm <N>': only 75 and 80 are supported \
-(no statistical tables exist for other values)\n\nFor more information, try '--help'.",
+            "error: invalid value '{pm}' for '--pm <N>': only 75, 80, 90, 95 and 99 \
+are supported (no statistical tables exist for other values)\n\n\
+For more information, try '--help'.",
             pm = args.pm
         );
         return Err(2);

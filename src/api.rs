@@ -95,8 +95,10 @@ pub struct Params {
     /// Insertion/deletion penalty (`--indel`).  Must be at least 1 and fit in a
     /// 32-bit signed integer.
     pub indel: u32,
-    /// Matching probability in percent (`--pm`).  Only 75 and 80 are supported,
-    /// the reference implementation has no statistical tables for other values.
+    /// Matching probability in percent (`--pm`).  Only 75, 80, 90, 95 and 99
+    /// are supported: 75/80 ship with the reference implementation, the tables
+    /// for 90/95/99 are derived from the paper's statistical model (see
+    /// `scripts/gen_criteria_tables.py`).
     pub match_probability_percent: u32,
     /// Insertion/deletion probability in percent (`--pi`).  At most 100.
     pub indel_probability_percent: u32,
@@ -300,7 +302,7 @@ impl TrfFinder {
     /// weight, penalty or `minscore` does not fit in a 32-bit signed integer,
     /// when `min_period` is zero or larger than `maxperiod`, when `maxperiod` is
     /// outside `1..=2000`, when `indel_probability_percent` exceeds 100, or when
-    /// `match_probability_percent` is neither 75 nor 80.
+    /// `match_probability_percent` is not one of 75, 80, 90, 95 or 99.
     pub fn new(params: &Params) -> Result<Self, Error> {
         validate(params)?;
         Ok(TrfFinder {
@@ -400,10 +402,14 @@ fn validate(params: &Params) -> Result<(), Error> {
         });
     }
 
-    if params.match_probability_percent != 75 && params.match_probability_percent != 80 {
+    if !matches!(
+        params.match_probability_percent,
+        75 | 80 | 90 | 95 | 99
+    ) {
         return Err(Error::InvalidParam {
             name: "match_probability_percent",
-            reason: "only 75 and 80 are supported (no statistical tables exist for other values)"
+            reason: "only 75, 80, 90, 95 and 99 are supported (no statistical tables \
+exist for other values)"
                 .to_string(),
         });
     }

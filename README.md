@@ -54,7 +54,7 @@ trfrs FILE [--match N] [--mismatch N] [--indel N] [--pm N] [--pi N] [--minscore 
 | `--match` | 匹配得分（正整数） | `2` |
 | `--mismatch` | 错配罚分（正整数） | `5` |
 | `--indel` | 插入/缺失罚分（正整数） | `7` |
-| `--pm` | 匹配概率（仅支持 75 与 80） | `80` |
+| `--pm` | 匹配概率（支持 75 / 80 / 90 / 95 / 99） | `80` |
 | `--pi` | 插入/缺失概率（0–100） | `10` |
 | `--minscore` | 报告重复所需的最小比对分数 | `50` |
 | `--minperiod` | 最小重复单元长度，1 到 maxperiod | `1` |
@@ -276,7 +276,9 @@ let sensitive = TrfFinder::new(&Params {
 
 `TrfFinder::new` 做与命令行相同的校验，非法值返回 `Error::InvalidParam`，不会退出进程：
 `min_period` 必须为正且不大于 `maxperiod`，`maxperiod` 必须在 1–2000 之间；
-`match_probability_percent` 仅支持 75 与 80（上游只提供这两种统计表）。
+`match_probability_percent` 支持 75 / 80 / 90 / 95 / 99（75/80 为上游自带统计表；
+90/95/99 由 `scripts/gen_criteria_tables.py` 按论文统计模型生成，校准过程见
+`scripts/gen_output/report.md`）。
 
 ### 结果字段
 
