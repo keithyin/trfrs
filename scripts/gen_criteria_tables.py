@@ -106,11 +106,13 @@ TRIALS = 60_000     # Monte Carlo sequences per (k, p)
 
 # Band layout per PM: list of (k, d_start); the last band runs to MAX_D.
 #
-# First-band starts must satisfy the paper's k+1 rule at d=1 (window n=21):
-# PM=90 k=6 and PM=95 k=8 fail it there (criterion 6 < 7 and 8 < 9), so the
-# first bands use k=5 / k=6 -- exactly one above the PM=75/80 first bands,
-# mirroring how PM=80 raises PM=75's k by one per band.  Middle/last bands
-# verified OK by verify_bands().
+# All first bands use k=4 covering d 1..29, mirroring the PM=75/80 reference
+# layout for short-period / STR sensitivity.  The paper's k+1 rule at d=1
+# (window n=21) would also allow larger first bands (k=5 for PM=90, k=6 for
+# PM=95, k=7 for PM=99), but k=4 is kept by design; k=8 for PM=95 and larger
+# fail the rule there (criterion < k+1).  Remaining bands follow the
+# reference's band geometry (starts 30/44/160) with k rising along the PM
+# ladder.  All band starts are verified by verify_bands().
 BANDS = {
     75: [(3, 1), (4, 30), (5, 44), (7, 160)],
     80: [(4, 1), (5, 30), (7, 160)],
