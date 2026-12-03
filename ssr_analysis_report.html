@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>trfrs --ssr 输出问题分析报告</title>
+<style>
+ body { font-family: "PingFang SC","Microsoft YaHei",system-ui,sans-serif; margin:0; background:#f1f5f9; color:#0f172a; }
+ .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
+ h1 { font-size: 26px; margin: 8px 0 4px; }
+ h2 { font-size: 20px; margin-top: 44px; padding-bottom: 8px; border-bottom: 2px solid #e2e8f0; }
+ h3 { font-size: 16px; margin: 26px 0 10px; }
+ .sub { color:#64748b; font-size:14px; }
+ .cards { display:flex; gap:14px; flex-wrap:wrap; margin:20px 0; }
+ .card { background:#fff; border-radius:12px; padding:14px 20px; box-shadow:0 1px 3px rgba(0,0,0,.08); min-width:150px; }
+ .card .n { font-size:26px; font-weight:700; }
+ .card .t { font-size:12px; color:#64748b; }
+ .card.red .n { color:#dc2626; } .card.green .n { color:#16a34a; }
+ .panel { background:#fff; border-radius:12px; padding:18px 22px; box-shadow:0 1px 3px rgba(0,0,0,.08); margin:14px 0; }
+ .seq { font-family: "SF Mono",Menlo,Consolas,monospace; font-size:14px; letter-spacing:1px; line-height:1.9;
+         background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; overflow-x:auto; margin:10px 0; }
+ .align { font-family:"SF Mono",Menlo,Consolas,monospace; font-size:14px; letter-spacing:1px; line-height:1.9;
+         background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 14px; overflow-x:auto; margin:10px 0; }
+ .align .row { display:flex; align-items:baseline; }
+ .align .lbl { flex:none; width:235px; letter-spacing:0; font-family:"PingFang SC","Microsoft YaHei",sans-serif;
+         font-size:12px; color:#334155; padding-right:10px; text-align:right; line-height:1.5; }
+ .align .s { white-space:pre; flex:1; }
+ .dim2 { color:#94a3b8; }
+ .copy { border-radius:3px; padding:1px 0; }
+ .copy.cut { border-left:2px dashed rgba(15,23,42,.45); margin-left:1px; }
+ .align .copy.cut { border-left:none; margin-left:0; box-shadow: inset 2px 0 0 rgba(15,23,42,.45); }
+ .align .sh.cut { box-shadow: inset 2px 0 0 rgba(15,23,42,.45), inset 0 0 0 1.5px #d97706; }
+ .rep { background:#93c5fd; } .miss { background:#fca5a5; } .gff { background:#86efac; }
+ .sh { background:#fde047; box-shadow: inset 0 0 0 1.5px #d97706; }
+ .b { color:#475569; }
+ .ruler { font-size:10px; letter-spacing:1.32px; color:#94a3b8; }
+ .tbl { border-collapse:collapse; width:100%; font-size:13.5px; margin:10px 0; background:#fff; }
+ .tbl th { background:#f1f5f9; text-align:left; padding:7px 10px; border:1px solid #e2e8f0; }
+ .tbl td { padding:6px 10px; border:1px solid #e2e8f0; }
+ code { background:#f1f5f9; padding:1px 5px; border-radius:4px; font-size:12.5px; }
+ .bad { color:#b91c1c; background:#fef2f2; } .bad2 { color:#b91c1c; }
+ .ok { color:#15803d; } .dim { color:#94a3b8; font-size:12.5px; }
+ .ctx { font-family:monospace; letter-spacing:.5px; }
+ .chip { display:inline-flex; align-items:center; gap:6px; font-size:12.5px; margin-right:14px; color:#334155; }
+ .sw { width:14px; height:14px; border-radius:3px; display:inline-block; border:1px solid rgba(0,0,0,.15); }
+ .math { background:#fefce8; border-left:4px solid #eab308; padding:10px 14px; border-radius:0 8px 8px 0; font-size:13.5px; }
+ .note { font-size:13px; color:#475569; }
+ ol li, ul li { margin: 6px 0; line-height:1.7; }
+ footer { margin-top:48px; font-size:12.5px; color:#94a3b8; }
+</style></head><body><div class="wrap">
+<h1>trfrs <code>--minscore 8 --ssr</code> 输出问题分析报告</h1>
+<div class="sub">输入：/home/keith/Datasets/str-seqs/str-seqs.fa（70 条序列）　·
+对照：穷举精确扫描参考实现 + hp_tr_finder GFF 基准　· 2026-11-26</div>
+
+<div class="cards">
+ <div class="card"><div class="n">600</div><div class="t">trfrs 报出 tract</div></div>
+ <div class="card green"><div class="n">100%</div><div class="t">精确性（无假阳性）</div></div>
+ <div class="card red"><div class="n">39.6%</div><div class="t">碱基级召回率</div></div>
+ <div class="card red"><div class="n">15.2%</div><div class="t">GFF 基准召回（573/3770）</div></div>
+ <div class="card red"><div class="n">14</div><div class="t">非极大 tract（真 bug）</div></div>
+ <div class="card"><div class="n">3798</div><div class="t">参考实现 tract 总数</div></div>
+</div>
+
+<div class="panel note">
+<b>验证方法：</b>参考实现对每条序列穷举扫描周期 1–15 的全部极大精确重复
+（eq 游程法，无启发式，结果完备）；GFF 是 <code>hp_tr_finder</code> 在同一数据上
+以 unit 1–3、≥3 拷贝生成的独立基准。三方（trfrs / 穷举参考 / GFF）交叉比对。
+</div>
+
+<h2>问题 1（真 bug）：边界裁剪丢弃完整拷贝，输出非极大 tract</h2>
+<div class="panel">
+<p>trfrs 的 <code>--ssr</code> 把 STR 记录改写为干净 tract 时，对只有边界轻微重叠
+（1–2 个碱基 &lt; period）的两条相位不同的 tract，会按
+<code>ceil(overlap / period) = 1</code> 个<strong>整周期</strong>右移后一条的起点
+（<code>src/ssr.rs</code> → <code>trim_boundary_overlaps</code>）。
+清除重叠只需移动 overlap 个碱基，却移动了整个 period —— 于是把一个
+<strong>完全干净的拷贝</strong>整个裁掉。后果：</p>
+<ul>
+<li>输出的 tract 左侧还能延伸一个完整 motif（共 <b>14 条</b>，右侧 0 条），不是极大精确重复；</li>
+<li>与 GFF 基准不一致：hp_tr_finder 对这类"相位相触"的重叠 tract 是两条都报告的（共享碱基重复计入）。</li>
+</ul>
+
+<h3>案例 1-A：STR5-3 — 共享 1 个碱基，丢掉整个 (TA) 拷贝</h3>
+<p>该序列 203–224 是 <code>(GT)11</code>，紧接 <code>(TA)5</code>（224–233）。
+两个 tract 在 1-based 224 处共享同一个碱基 <b>T</b>：它既是 GT 第 11 个拷贝的第 2 个碱基，
+又是 TA 第 1 个拷贝的第 1 个碱基——下图前两行在同一坐标刻度上对齐，
+<mark>黄色列</mark>就是这个被两个相位同时使用的重叠碱基。
+穷举参考与 GFF 都报告 <code>(TA)5 @ 224–233</code>；trfrs 却输出 <code>(TA)4 @ 226–233</code>
+（第三行，绿行的第一个拷贝在输出中消失了）。</p>
+<div class="align"><div class="row"><div class="lbl"></div><div class="s dim2">8901234567890123456789012345678901234567</div></div><div class="row"><div class="lbl">(GT)11 — trfrs 输出<br>(与参考一致)</div><div class="s"><span class="b">AATG</span><span class="copy rep" title="(GT)11 拷贝1">GT</span><span class="copy rep cut" title="(GT)11 拷贝2">GT</span><span class="copy rep cut" title="(GT)11 拷贝3">GT</span><span class="copy rep cut" title="(GT)11 拷贝4">GT</span><span class="copy rep cut" title="(GT)11 拷贝5">GT</span><span class="copy rep cut" title="(GT)11 拷贝6">GT</span><span class="copy rep cut" title="(GT)11 拷贝7">GT</span><span class="copy rep cut" title="(GT)11 拷贝8">GT</span><span class="copy rep cut" title="(GT)11 拷贝9">GT</span><span class="copy rep cut" title="(GT)11 拷贝10">GT</span><span class="copy rep cut" title="(GT)11 拷贝11">G</span><span class="copy sh" title="(GT)11 拷贝11">T</span><span class="b">ATATATATACATAT</span></div></div><div class="row"><div class="lbl">(TA)5 — 参考/GFF 基准<br>(完整 tract)</div><div class="s"><span class="b">AATGGTGTGTGTGTGTGTGTGTGTG</span><span class="copy sh" title="(TA)5 完整版 拷贝1">T</span><span class="copy gff" title="(TA)5 完整版 拷贝1">A</span><span class="copy gff cut" title="(TA)5 完整版 拷贝2">TA</span><span class="copy gff cut" title="(TA)5 完整版 拷贝3">TA</span><span class="copy gff cut" title="(TA)5 完整版 拷贝4">TA</span><span class="copy gff cut" title="(TA)5 完整版 拷贝5">TA</span><span class="b">CATAT</span></div></div><div class="row"><div class="lbl">(TA)4 — trfrs 实际输出<br>(裁剪后)</div><div class="s"><span class="b">AATGGTGTGTGTGTGTGTGTGTGTGTA</span><span class="copy rep" title="(TA)4 裁剪后 拷贝1">TA</span><span class="copy rep cut" title="(TA)4 裁剪后 拷贝2">TA</span><span class="copy rep cut" title="(TA)4 裁剪后 拷贝3">TA</span><span class="copy rep cut" title="(TA)4 裁剪后 拷贝4">TA</span><span class="b">CATAT</span></div></div><div class="row"><div class="lbl"></div><div class="s dim2">                         ↑ 1-based 224 的 T：GT×11 的最后一个碱基 = (TA)5 的第一个碱基（overlap=1）</div></div></div>
+<span class="chip"><i class="sw" style="background:#93c5fd"></i>trfrs 报出</span><span class="chip"><i class="sw" style="background:#86efac"></i>参考/GFF 完整 tract</span><span class="chip"><i class="sw" style="background:#fde047"></i>共享碱基（overlap）</span>
+<p class="dim">虚线为 motif 拷贝边界；三行字符按坐标列对齐，可逐列比对。</p>
+<div class="math">裁剪计算：overlap = 1 碱基（位置 224 的 T）→ units = ceil(1 / 2) = 1 个整周期
+→ 起点 224 → 226，copies 5 → 4。<b>清除 1 个碱基的重叠，付出了 2 个干净碱基的代价。</b></div>
+<p class="note"><code>STR5-3</code> GFF: <code>224–233 (TA)5</code>　·　参考实现：<code>TA×5 [224,233]</code>（1-based）　·
+trfrs：<code>TA×4 226–233</code>，且其 226 前一位还能延伸出 <code>TA</code>（非极大）。</p>
+
+<h3>案例 1-B：260805STR18-1 — 重叠 2 个碱基，又丢一个 (AGG) 拷贝</h3>
+<p><code>(AAG)4 [230,241]</code> 与 <code>(AGG)4 [240,251]</code> 相位错开、仅在
+1-based 240–241 重叠 2 个碱基（黄色列：G 偶然同时落在两个相位上）。两条都是穷举参考中的极大 tract，
+GFF 也同时收录。trfrs 保留了左边的 (AAG)4，把 (AGG)4 裁成了 (AGG)3：</p>
+<div class="align"><div class="row"><div class="lbl"></div><div class="s dim2">678901234567890123456789012345</div></div><div class="row"><div class="lbl">(AAG)4 — trfrs 输出<br>(与参考一致)</div><div class="s"><span class="b">AAC</span><span class="copy rep" title="(AAG)4 拷贝1">AAG</span><span class="copy rep cut" title="(AAG)4 拷贝2">AAG</span><span class="copy rep cut" title="(AAG)4 拷贝3">AAG</span><span class="copy rep cut" title="(AAG)4 拷贝4">A</span><span class="copy sh" title="(AAG)4 拷贝4">AG</span><span class="b">GAGGAGGAGGAGAGG</span></div></div><div class="row"><div class="lbl">(AGG)4 — 参考/GFF 基准<br>(完整 tract)</div><div class="s"><span class="b">AACAAGAAGAAGA</span><span class="copy sh" title="(AGG)4 完整版 拷贝1">AG</span><span class="copy gff" title="(AGG)4 完整版 拷贝1">G</span><span class="copy gff cut" title="(AGG)4 完整版 拷贝2">AGG</span><span class="copy gff cut" title="(AGG)4 完整版 拷贝3">AGG</span><span class="copy gff cut" title="(AGG)4 完整版 拷贝4">AGG</span><span class="b">AGAGG</span></div></div><div class="row"><div class="lbl">(AGG)3 — trfrs 实际输出<br>(裁剪后)</div><div class="s"><span class="b">AACAAGAAGAAGAAGG</span><span class="copy rep" title="(AGG)3 裁剪后 拷贝1">AGG</span><span class="copy rep cut" title="(AGG)3 裁剪后 拷贝2">AGG</span><span class="copy rep cut" title="(AGG)3 裁剪后 拷贝3">AGG</span><span class="b">AGAGG</span></div></div><div class="row"><div class="lbl"></div><div class="s dim2">             ↑ 1-based 240–241 的 AG：两 tract 重叠 2 个碱基（overlap=2 &lt; period=3）</div></div></div>
+<span class="chip"><i class="sw" style="background:#93c5fd"></i>trfrs 报出</span><span class="chip"><i class="sw" style="background:#86efac"></i>参考/GFF 完整 tract</span><span class="chip"><i class="sw" style="background:#fde047"></i>共享碱基（overlap=2）</span>
+<div class="math">裁剪计算：overlap = 2 碱基 &lt; period = 3 → units = ceil(2/3) = 1 个整周期
+→ 起点 240 → 243，copies 4 → 3。</div>
+<p class="note"><code>260805STR18-1</code> GFF: <code>240–251 (AGG)4</code>　·
+trfrs：<code>AAG×4 230–241</code> + <code>AGG×3 243–251</code>。</p>
+
+<h3>全部 14 条非极大 tract（真实输出）</h3>
+<table class="tbl"><tr><th>#</th><th>序列</th><th>trfrs 输出</th><th>参考/GFF 完整 tract</th><th>丢失</th></tr><tr><td>1</td><td>260805STR18-1</td><td><code>243–251 (AGG)3</code></td><td><code>240–251 (AGG)4</code>　<span class="ok">GFF: 240–251 (AGG)4</span></td><td><code class='bad'>AGG</code>（1 个完整拷贝）</td></tr><tr><td>2</td><td>260805STR20-1</td><td><code>254–265 (TTC)4</code></td><td><code>251–265 (TTC)5</code>　<span class="ok">GFF: 251–265 (TTC)5</span></td><td><code class='bad'>TTC</code>（1 个完整拷贝）</td></tr><tr><td>3</td><td>260805STR20-1</td><td><code>324–341 (TTC)6</code></td><td><code>321–341 (TTC)7</code>　<span class="ok">GFF: 321–341 (TTC)7</span></td><td><code class='bad'>TTC</code>（1 个完整拷贝）</td></tr><tr><td>4</td><td>STR27-4</td><td><code>248–257 (AC)5</code></td><td><code>246–257 (AC)6</code>　<span class="ok">GFF: 246–257 (AC)6</span></td><td><code class='bad'>AC</code>（1 个完整拷贝）</td></tr><tr><td>5</td><td>STR29-1</td><td><code>287–343 (CTT)19</code></td><td><code>284–343 (CTT)20</code>　<span class="ok">GFF: 284–343 (CTT)20</span></td><td><code class='bad'>CTT</code>（1 个完整拷贝）</td></tr><tr><td>6</td><td>STR29-10</td><td><code>291–332 (CTT)14</code></td><td><code>288–332 (CTT)15</code>　<span class="ok">GFF: 288–332 (CTT)15</span></td><td><code class='bad'>CTT</code>（1 个完整拷贝）</td></tr><tr><td>7</td><td>STR29-2</td><td><code>291–347 (CTT)19</code></td><td><code>288–347 (CTT)20</code>　<span class="ok">GFF: 288–347 (CTT)20</span></td><td><code class='bad'>CTT</code>（1 个完整拷贝）</td></tr><tr><td>8</td><td>STR29-3</td><td><code>292–333 (CTT)14</code></td><td><code>289–333 (CTT)15</code>　<span class="ok">GFF: 289–333 (CTT)15</span></td><td><code class='bad'>CTT</code>（1 个完整拷贝）</td></tr><tr><td>9</td><td>STR29-5</td><td><code>291–332 (CTT)14</code></td><td><code>288–332 (CTT)15</code>　<span class="ok">GFF: 288–332 (CTT)15</span></td><td><code class='bad'>CTT</code>（1 个完整拷贝）</td></tr><tr><td>10</td><td>STR29-8</td><td><code>293–346 (CTT)18</code></td><td><code>290–346 (CTT)19</code>　<span class="ok">GFF: 290–346 (CTT)19</span></td><td><code class='bad'>CTT</code>（1 个完整拷贝）</td></tr><tr><td>11</td><td>STR29-9</td><td><code>293–334 (CTT)14</code></td><td><code>290–334 (CTT)15</code>　<span class="ok">GFF: 290–334 (CTT)15</span></td><td><code class='bad'>CTT</code>（1 个完整拷贝）</td></tr><tr><td>12</td><td>260731STR37-1</td><td><code>225–244 (CTTTT)4</code></td><td><code>220–244 (CTTTT)5</code>　<span class="dim">unit>3，不在 GFF 范围</span></td><td><code class='bad'>CTTTT</code>（1 个完整拷贝）</td></tr><tr><td>13</td><td>STR5-3</td><td><code>226–233 (TA)4</code></td><td><code>224–233 (TA)5</code>　<span class="ok">GFF: 224–233 (TA)5</span></td><td><code class='bad'>TA</code>（1 个完整拷贝）</td></tr><tr><td>14</td><td>260827STR-83-3</td><td><code>300–308 (GCC)3</code></td><td><code>297–308 (GCC)4</code>　<span class="ok">GFF: 297–308 (GCC)4</span></td><td><code class='bad'>GCC</code>（1 个完整拷贝）</td></tr></table>
+<p class="note">GFF 一栏标绿的表示 hp_tr_finder 基准明确收录了完整版 tract；
+unit&gt;3 的条目不在 GFF 范围内，但穷举参考同样确认为可延伸。</p>
+</div>
+
+<h2>问题 2（结构性漏报）：两阶段设计导致大规模漏检</h2>
+<div class="panel">
+<p>漏报 GFF 基准 tract 共 <b>3197</b> 条（召回 15.2%），分两类：
+<b>B1</b> — minscore=8 的固有盲区（2821 条，88%）；
+<b>B2</b> — 分数明明够、检测层启发式漏检（376 条，12%）。
+以下案例均已用 <code>--str --no-redundancy</code> 复核，排除"冗余剔除"因素——
+即检测层（TRF 扫描）本身就没有生成对应记录。</p>
+
+<h3>2.1　B1：单碱基 (N)3 / (N)4 在 minscore=8 下永远检不出（2821 条，88%）</h3>
+<p>TRF 对干净重复的理论得分 = <code>(copies−1) × period × match(2)</code>。
+单碱基重复：(N)3 → 4 分，(N)4 → 6 分，都低于 8；(N)5 → 8 分才刚好过线。
+README 声称"SSR tract 本身不再套用 minscore"，但扫描阶段这道门先把它们拦掉了，
+SSR 提取根本没有输入可用。</p>
+<table class="tbl"><tr><th>序列</th><th>位置</th><th>重复</th><th>理论分</th><th>上下文</th></tr><tr><td>260623STR1-1</td><td>11–13</td><td><code>(T)3</code></td><td>4 &lt; 8</td><td><span class='ctx'>CCTTC<b class='bad2'>TTT</b>CGGGCT</span></td></tr><tr><td>260623STR1-1</td><td>15–17</td><td><code>(G)3</code></td><td>4 &lt; 8</td><td><span class='ctx'>CTTTC<b class='bad2'>GGG</b>CTTTGT</span></td></tr><tr><td>260623STR1-1</td><td>19–21</td><td><code>(T)3</code></td><td>4 &lt; 8</td><td><span class='ctx'>CGGGC<b class='bad2'>TTT</b>GTTAGC</span></td></tr><tr><td>260623STR1-1</td><td>55–57</td><td><code>(T)3</code></td><td>4 &lt; 8</td><td><span class='ctx'>TACCA<b class='bad2'>TTT</b>CACCTG</span></td></tr><tr><td>260623STR1-1</td><td>89–92</td><td><code>(T)4</code></td><td>6 &lt; 8</td><td><span class='ctx'>CTAAC<b class='bad2'>TTTT</b>ACTGAA</span></td></tr><tr><td>260623STR1-1</td><td>105–107</td><td><code>(T)3</code></td><td>4 &lt; 8</td><td><span class='ctx'>TCCTC<b class='bad2'>TTT</b>AAGAAT</span></td></tr></table>
+<p class="dim">GFF 基准中此类共 2821 条：(N)3（2157 条，score 4）+ (N)4（664 条，score 6）。全部漏报。</p>
+
+<h3>2.2　B2-①：嵌入复杂序列的单碱基重复，检测层从不单独成记录</h3>
+<p><code>STR-105-2</code> 是 GC 富集区，散布多个 C-tract。<b>同样干净</b>的
+<code>(C)5</code>、<code>(C)6</code>，有的报出、有的漏掉：</p>
+<div class="seq"><div class="rulerline"><span class="b ruler">234567890123456789012345678901234567890123456789012345</span></div><div><span class="b">GG</span><span class="copy rep" title="C×8 trfrs 报出 拷贝1">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝2">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝3">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝4">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝5">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝6">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝7">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝8">C</span><span class="b">TGGGCCG</span><span class="copy rep" title="C×5 trfrs 报出 拷贝1">C</span><span class="copy rep cut" title="C×5 trfrs 报出 拷贝2">C</span><span class="copy rep cut" title="C×5 trfrs 报出 拷贝3">C</span><span class="copy rep cut" title="C×5 trfrs 报出 拷贝4">C</span><span class="copy rep cut" title="C×5 trfrs 报出 拷贝5">C</span><span class="b">GG</span><span class="copy miss" title="C×5 漏检 拷贝1">C</span><span class="copy miss cut" title="C×5 漏检 拷贝2">C</span><span class="copy miss cut" title="C×5 漏检 拷贝3">C</span><span class="copy miss cut" title="C×5 漏检 拷贝4">C</span><span class="copy miss cut" title="C×5 漏检 拷贝5">C</span><span class="b">GGCGCCG</span><span class="copy miss" title="C×5 漏检 拷贝1">C</span><span class="copy miss cut" title="C×5 漏检 拷贝2">C</span><span class="copy miss cut" title="C×5 漏检 拷贝3">C</span><span class="copy miss cut" title="C×5 漏检 拷贝4">C</span><span class="copy miss cut" title="C×5 漏检 拷贝5">C</span><span class="b">TGG</span><span class="copy rep" title="C×6 trfrs 报出 拷贝1">C</span><span class="copy rep cut" title="C×6 trfrs 报出 拷贝2">C</span><span class="copy rep cut" title="C×6 trfrs 报出 拷贝3">C</span><span class="copy rep cut" title="C×6 trfrs 报出 拷贝4">C</span><span class="copy rep cut" title="C×6 trfrs 报出 拷贝5">C</span><span class="copy rep cut" title="C×6 trfrs 报出 拷贝6">C</span><span class="b">AGCT</span></div></div>
+<span class="chip"><i class="sw" style="background:#93c5fd"></i>trfrs 报出</span><span class="chip"><i class="sw" style="background:#fca5a5"></i>漏检（分数足够却未检出）</span>
+<p>同序列更下游，<code>(C)8</code> 报出了，<code>(C)6</code>、<code>(C)7</code> 却漏了：</p>
+<div class="seq"><div class="rulerline"><span class="b ruler">01234567890123456789012345678901234567890123456789012345678901234567890123456789</span></div><div><span class="b">TGAT</span><span class="copy miss" title="C×6 漏检 拷贝1">C</span><span class="copy miss cut" title="C×6 漏检 拷贝2">C</span><span class="copy miss cut" title="C×6 漏检 拷贝3">C</span><span class="copy miss cut" title="C×6 漏检 拷贝4">C</span><span class="copy miss cut" title="C×6 漏检 拷贝5">C</span><span class="copy miss cut" title="C×6 漏检 拷贝6">C</span><span class="b">TTCGCCAAGATGGCGCCGCCGCCACCTCCGGGACAGG</span><span class="copy rep" title="C×8 trfrs 报出 拷贝1">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝2">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝3">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝4">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝5">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝6">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝7">C</span><span class="copy rep cut" title="C×8 trfrs 报出 拷贝8">C</span><span class="b">TCCGCTCGCTGG</span><span class="copy miss" title="C×7 漏检 拷贝1">C</span><span class="copy miss cut" title="C×7 漏检 拷贝2">C</span><span class="copy miss cut" title="C×7 漏检 拷贝3">C</span><span class="copy miss cut" title="C×7 漏检 拷贝4">C</span><span class="copy miss cut" title="C×7 漏检 拷贝5">C</span><span class="copy miss cut" title="C×7 漏检 拷贝6">C</span><span class="copy miss cut" title="C×7 漏检 拷贝7">C</span><span class="b">AGCCGC</span></div></div>
+<span class="chip"><i class="sw" style="background:#93c5fd"></i>trfrs 报出</span><span class="chip"><i class="sw" style="background:#fca5a5"></i>漏检</span>
+<p>漏检原因（检测层证据，<code>--str --no-redundancy</code> 全部记录）：
+这些 C-tract 只出现在大周期记录内部，从未生成独立的 p=1 记录；而 SSR 提取只认记录
+consensus 的旋转——p=7 记录 unit <code>GCCCCCG</code> 的全部旋转是
+<code>GCCCCCG / CCCCCGG / CCCCGGC / CCCGGCC / CCGGCCC / CGGCCCC / GGCCCCC</code>，没有任何一个等于 <code>C</code>，
+所以 tract 无法从这些记录中恢复：</p>
+<table class="tbl"><tr><th>start–end</th><th>period</th><th>copies</th><th>unit</th><th>score</th></tr><tr><td>139–200</td><td>13</td><td>5.0</td><td><code>GGGCCCCGGCCCC</code></td><td>47</td></tr><tr><td>139–158</td><td>6</td><td>3.0</td><td><code>GGGCCCC</code></td><td>33</td></tr><tr><td>155–162</td><td>1</td><td>8.0</td><td><code>C</code></td><td>16</td></tr><tr><td>155–162</td><td>2</td><td>4.0</td><td><code>CC</code></td><td>16</td></tr><tr><td>147–179</td><td>11</td><td>3.0</td><td><code>GCCCCGGGCCC</code></td><td>38</td></tr><tr><td>144–202</td><td>11</td><td>5.5</td><td><code>CCGCCCCCGGG</code></td><td>46</td></tr><tr><td>155–162</td><td>1</td><td>8.0</td><td><code>C</code></td><td>16</td></tr><tr><td>155–162</td><td>1</td><td>8.0</td><td><code>C</code></td><td>16</td></tr><tr><td>169–201</td><td>7</td><td>4.9</td><td><code>GCCCCCG</code></td><td>38</td></tr><tr><td>170–174</td><td>1</td><td>5.0</td><td><code>C</code></td><td>10</td></tr><tr><td>197–202</td><td>1</td><td>6.0</td><td><code>C</code></td><td>12</td></tr><tr><td>384–393</td><td>3</td><td>3.3</td><td><code>CGC</code></td><td>20</td></tr><tr><td>408–415</td><td>1</td><td>8.0</td><td><code>C</code></td><td>16</td></tr><tr><td>408–415</td><td>2</td><td>4.0</td><td><code>CC</code></td><td>16</td></tr><tr><td>418–425</td><td>4</td><td>2.0</td><td><code>CGCT</code></td><td>16</td></tr><tr><td>408–415</td><td>1</td><td>8.0</td><td><code>C</code></td><td>16</td></tr><tr><td>408–415</td><td>1</td><td>8.0</td><td><code>C</code></td><td>16</td></tr><tr><td>408–415</td><td>2</td><td>4.0</td><td><code>CC</code></td><td>16</td></tr><tr><td>408–415</td><td>1</td><td>8.0</td><td><code>C</code></td><td>16</td></tr><tr><td>408–415</td><td>2</td><td>4.0</td><td><code>CC</code></td><td>16</td></tr><tr><td>408–415</td><td>3</td><td>2.7</td><td><code>CCC</code></td><td>16</td></tr><tr><td>436–442</td><td>3</td><td>2.3</td><td><code>GCC</code></td><td>14</td></tr></table>
+<p class="note">对比同情形被报出的 <code>170–174 (C)5</code>、<code>197–202 (C)6</code>、
+<code>408–415 (C)8</code>（有独立 p=1 记录）。同样干净、同样分数足够，结果不一致。</p>
+
+<h3>2.3　B2-②：相邻不同 motif 被大区域吞掉，SSR 提取无法恢复</h3>
+<p><code>260623STR2-1</code> 中 <code>(AT)18</code>、<code>(AC)6</code>、<code>(AC)5</code>
+首尾相接。TRF 检测层把前两段合并成了一个大记录
+<code>AT×59.5 [228,346]</code>（AC 每 2 碱基错配 1 次仍在打分容差内），
+而 <code>(AC)7 @ 346–360</code> 因为独立成记录被正常报出。</p>
+<div class="seq"><div class="rulerline"><span class="b ruler">67890123456789012345678901234567890123456789012345678901234567890123</span></div><div><span class="b">TAC</span><span class="copy rep" title="AT×18 拷贝1">AT</span><span class="copy rep cut" title="AT×18 拷贝2">AT</span><span class="copy rep cut" title="AT×18 拷贝3">AT</span><span class="copy rep cut" title="AT×18 拷贝4">AT</span><span class="copy rep cut" title="AT×18 拷贝5">AT</span><span class="copy rep cut" title="AT×18 拷贝6">AT</span><span class="copy rep cut" title="AT×18 拷贝7">AT</span><span class="copy rep cut" title="AT×18 拷贝8">AT</span><span class="copy rep cut" title="AT×18 拷贝9">AT</span><span class="copy rep cut" title="AT×18 拷贝10">AT</span><span class="copy rep cut" title="AT×18 拷贝11">AT</span><span class="copy rep cut" title="AT×18 拷贝12">AT</span><span class="copy rep cut" title="AT×18 拷贝13">AT</span><span class="copy rep cut" title="AT×18 拷贝14">AT</span><span class="copy rep cut" title="AT×18 拷贝15">AT</span><span class="copy rep cut" title="AT×18 拷贝16">AT</span><span class="copy rep cut" title="AT×18 拷贝17">AT</span><span class="copy rep cut" title="AT×18 拷贝18">AT</span><span class="copy miss" title="AC×6 漏检 拷贝1">AC</span><span class="copy miss cut" title="AC×6 漏检 拷贝2">AC</span><span class="copy miss cut" title="AC×6 漏检 拷贝3">AC</span><span class="copy miss cut" title="AC×6 漏检 拷贝4">AC</span><span class="copy miss cut" title="AC×6 漏检 拷贝5">AC</span><span class="copy miss cut" title="AC×6 漏检 拷贝6">AC</span><span class="b">AT</span><span class="copy miss" title="AC×5 漏检 拷贝1">AC</span><span class="copy miss cut" title="AC×5 漏检 拷贝2">AC</span><span class="copy miss cut" title="AC×5 漏检 拷贝3">AC</span><span class="copy miss cut" title="AC×5 漏检 拷贝4">AC</span><span class="copy miss cut" title="AC×5 漏检 拷贝5">AC</span><span class="b">ATAC</span><span class="copy rep" title="AT×4 拷贝1">A</span></div></div>
+<span class="chip"><i class="sw" style="background:#93c5fd"></i>trfrs 报出</span><span class="chip"><i class="sw" style="background:#fca5a5"></i>漏检</span>
+<table class="tbl"><tr><th>start–end</th><th>period</th><th>copies</th><th>unit</th><th>score</th></tr><tr><td>197–226</td><td>2</td><td>15.0</td><td><code>TC</code></td><td>25</td></tr><tr><td>197–225</td><td>8</td><td>3.6</td><td><code>TCTCTGTC</code></td><td>37</td></tr><tr><td>227–388</td><td>4</td><td>40.5</td><td><code>CATA</code></td><td>82</td></tr><tr><td>228–346</td><td>2</td><td>59.5</td><td><code>AT</code></td><td>91</td></tr><tr><td>346–360</td><td>2</td><td>7.5</td><td><code>AC</code></td><td>30</td></tr><tr><td>346–360</td><td>6</td><td>2.5</td><td><code>ACACAC</code></td><td>30</td></tr><tr><td>360–372</td><td>6</td><td>2.2</td><td><code>ATCTAT</code></td><td>26</td></tr></table>
+<p class="note">覆盖 276–287 的两个记录 unit 分别为 <code>AT</code>（旋转 AT/TA）与
+<code>CATA</code>（旋转 CATA / ATAC / TACA / ACAT）——
+都不含 <code>AC</code>，<code>(AC)6</code> 与 <code>(AC)5</code> 因此无法从任何记录中提取。
+GFF 基准收录了这两条。</p>
+
+<h3>2.4　B2-③：恰好 3 拷贝的孤立二元重复，边界分数不足而漏检</h3>
+<p><code>(CG)3</code> 的干净得分恰在阈值边缘（8），一旦嵌入上下文，
+wraparound 对齐把两侧错配碱基卷进窗口，总分被拉到 8 以下，TRF 直接不报告。</p>
+<div class="seq"><div class="rulerline"><span class="b ruler">89012345678901234567</span></div><div><span class="b">TCCCTC</span><span class="copy miss" title="CG×3 漏检 拷贝1">CG</span><span class="copy miss cut" title="CG×3 漏检 拷贝2">CG</span><span class="copy miss cut" title="CG×3 漏检 拷贝3">CG</span><span class="b">GAGCTCGG</span></div></div>
+<p class="dim">STR-115-1 95–100 <code>(CG)3</code> 漏检（上下文 CGTAGTAGATCCCTC·CGCGCG·GAGCTC）。
+检测层（--no-redundancy）在 270 之前没有任何记录覆盖此区域。</p>
+<div class="seq"><div class="rulerline"><span class="b ruler">234567890123456789012345678901234567</span></div><div><span class="b">GGC</span><span class="copy rep" title="CG×3 trfrs 报出 拷贝1">CG</span><span class="copy rep cut" title="CG×3 trfrs 报出 拷贝2">CG</span><span class="copy rep cut" title="CG×3 trfrs 报出 拷贝3">CG</span><span class="b">ACCCGCCCTCCGC</span><span class="copy miss" title="CG×3 漏检 拷贝1">CG</span><span class="copy miss cut" title="CG×3 漏检 拷贝2">CG</span><span class="copy miss cut" title="CG×3 漏检 拷贝3">CG</span><span class="b">GGCCCAAC</span></div></div>
+<p class="dim">STR-109-2 的对照：<code>226–231 (CG)3</code> 报出了（score 12），
+<code>245–250 (CG)3</code> 漏检——同为 6 个碱基的干净重复，结果不一致。</p>
+
+<h3>漏检 B2 案例清单（前 8 条，共 376 条）</h3>
+<table class="tbl"><tr><th>序列</th><th>位置</th><th>重复</th><th>上下文</th></tr><tr><td>260623STR1-1</td><td>486–490</td><td><code>(A)5</code></td><td><span class='ctx'>AGGAAAAG<b class='bad2'>AAAAA</b>TGATTACT</span></td></tr><tr><td>260623STR1-1</td><td>541–545</td><td><code>(T)5</code></td><td><span class='ctx'>CACAACTG<b class='bad2'>TTTTT</b>GTTTAGCA</span></td></tr><tr><td>260623STR1-1</td><td>580–584</td><td><code>(T)5</code></td><td><span class='ctx'>TTTAATAG<b class='bad2'>TTTTT</b>GAAGTTAT</span></td></tr><tr><td>260623STR1-1</td><td>601–605</td><td><code>(A)5</code></td><td><span class='ctx'>TTTCATTT<b class='bad2'>AAAAA</b>GGCAAGTC</span></td></tr><tr><td>260623STR1-2</td><td>130–134</td><td><code>(A)5</code></td><td><span class='ctx'>AGGAAAAG<b class='bad2'>AAAAA</b>TGATTACT</span></td></tr><tr><td>260623STR1-2</td><td>185–189</td><td><code>(T)5</code></td><td><span class='ctx'>CACAACTG<b class='bad2'>TTTTT</b>GTTTAGCA</span></td></tr><tr><td>260623STR1-2</td><td>224–228</td><td><code>(T)5</code></td><td><span class='ctx'>TTTAATAG<b class='bad2'>TTTTT</b>GAAGTTAT</span></td></tr><tr><td>260623STR1-2</td><td>245–249</td><td><code>(A)5</code></td><td><span class='ctx'>TTTCATTT<b class='bad2'>AAAAA</b>GGCAAGTC</span></td></tr></table>
+</div>
+
+<h2>问题 3（反向验证）：报出的 600 条全部正确，零假阳性</h2>
+<div class="panel">
+<p>对 trfrs 的每条输出做三层校验：</p>
+<ol>
+<li><b>精确性</b>：<code>seq[start..end] == motif × copies</code> 逐条成立（600/600 通过）；</li>
+<li><b>归属</b>：每条 tract 都落在穷举参考的同周期极大 tract 内（0 条例外 → 无假阳性）；</li>
+<li><b>与 GFF 交集</b>：573 条命中记录的坐标、motif（含循环移位如 GA↔AG）、拷贝数与基准
+<b>完全一致（0 条不一致）</b>。</li>
+</ol>
+<p>示例：<code>260623STR1-1 124–132 (GGA)3</code> —— trfrs 输出、穷举参考、GFF 三方一致；
+而它左侧的 <code>(G)4 @ 122–125</code>（score 6 &lt; 8）三者对照恰好展示问题 2 的 B1 盲区
+（下图两行同一坐标刻度，蓝行存在、红行缺失）：</p>
+<div class="align"><div class="row"><div class="lbl"></div><div class="s dim2">67890123456789012345</div></div><div class="row"><div class="lbl">(GGA)3 — trfrs 输出</div><div class="s"><span class="b">GGAGAGG</span><span class="copy rep" title="(GGA)3 trfrs 报出 拷贝1">GGA</span><span class="copy rep cut" title="(GGA)3 trfrs 报出 拷贝2">GGA</span><span class="copy rep cut" title="(GGA)3 trfrs 报出 拷贝3">GGA</span><span class="b">CAAC</span></div></div><div class="row"><div class="lbl">(G)4 — GFF 基准<br>(score 6 < 8 漏检)</div><div class="s"><span class="b">GGAGA</span><span class="copy miss" title="(G)4 漏检 拷贝1">G</span><span class="copy miss cut" title="(G)4 漏检 拷贝2">G</span><span class="copy miss cut" title="(G)4 漏检 拷贝3">G</span><span class="copy miss cut" title="(G)4 漏检 拷贝4">G</span><span class="b">AGGAGGACAAC</span></div></div></div>
+<span class="chip"><i class="sw" style="background:#93c5fd"></i>trfrs 报出 (GGA)3</span><span class="chip"><i class="sw" style="background:#fca5a5"></i>(G)4 漏检</span>
+<p class="note">结论：trfrs <code>--ssr</code> 的输出<strong>精度可靠</strong>，问题集中在
+①边界裁剪 bug（14 条非极大）与 ②检测层召回不足（漏报 84.8%）。</p>
+</div>
+
+<h2>修复建议</h2>
+<div class="panel"><ol>
+<li><b>问题 1</b>：当 <code>overlap &lt; period</code>（相触或重叠不足一个整周期）时，
+不做整周期裁剪，改为两条 tract 都保留（重叠碱基共享）——与穷举参考、hp_tr_finder 行为一致；
+或按"保留完整拷贝数最多者优先"重选。</li>
+<li><b>问题 2</b>：SSR 提取阶段不要只认记录 consensus 的旋转，而是对每个记录区域
+独立重扫周期 1–15 的精确重复（复用参考实现的 eq 游程法，O(n×15)），可同时修掉
+2.2 / 2.3 两类漏检；对 p=1 短 mono tract 在 <code>--ssr</code> 模式下单独放宽阈值
+（按 tract 分数而非扫描分数过滤）解决 2.1。</li>
+<li>若目标是完整 SSR 目录且序列规模允许，直接使用穷举精确扫描
+（<code>scripts/ssr_exhaustive.py</code>，70 条 0.14 s）。</li>
+</ol></div>
+
+<footer>复现：
+<code>trfrs /home/keith/Datasets/str-seqs/str-seqs.fa --minscore 8 --ssr --csv -o /tmp/ssr_out</code>　·
+<code>python3 scripts/ssr_exhaustive.py /home/keith/Datasets/str-seqs/str-seqs.fa /tmp/ssr_out/str-seqs.fa.csv</code>　·
+检测层证据：<code>trfrs &lt;seq.fa&gt; --minscore 8 --str --no-redundancy --csv -o /tmp/dbg</code>
+<br>报告由 build_ssr_report.py 从真实样本数据自动生成；序列可视化中的坐标为 1-based（GFF 同）。
+</footer>
+</div></body></html>
